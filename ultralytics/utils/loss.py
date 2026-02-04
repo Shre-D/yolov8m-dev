@@ -17,6 +17,9 @@ from ultralytics.utils.torch_utils import autocast
 from .metrics import bbox_iou, probiou
 from .tal import bbox2dist, rbox2dist
 
+# Our modification
+from ultralytics.utils.wiou_loss import WIoUv3Loss
+
 
 class VarifocalLoss(nn.Module):
     """Varifocal loss by Zhang et al.
@@ -128,8 +131,16 @@ class BboxLoss(nn.Module):
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Compute IoU and DFL losses for bounding boxes."""
         weight = target_scores.sum(-1)[fg_mask].unsqueeze(-1)
-        iou = bbox_iou(pred_bboxes[fg_mask], target_bboxes[fg_mask], xywh=False, CIoU=True)
-        loss_iou = ((1.0 - iou) * weight).sum() / target_scores_sum
+        # Initialize WIoU loss if not exists
+        if not hasattr(self, 'wiou_loss'):
+            self.wiou_loss = WIoUv3Loss(monotonous=False).to(pred_bboxes.device)
+        
+        # Calculate WIoU loss
+        if pred_bboxes.shape[0] > 0:
+            loss_iou = self.wiou_loss(pred_bboxes, target_bboxes)
+            loss_iou = (loss_iou * weight).sum() / target_scores_sum
+        else:
+            loss_iou = torch.tensor(0.0, device=pred_bboxes.device)
 
         # DFL loss
         if self.dfl_loss:
